@@ -1,0 +1,183 @@
+#include <Servo.h>
+
+
+Servo servoLeft;
+Servo servoRight; 
+
+
+const int RightirLedPin=2, RightirReceiverPin=3;
+const int RightredLedPin = A0;
+
+
+const int FrontirLedPin=6, FrontirReceiverPin=7;
+const int FrontredLedPin = A1;
+
+
+const int LeftirLedPin=10, LeftirReceiverPin=11;
+const int LeftredLedPin = A2;
+
+
+unsigned long corridorStartMs = 0;
+bool inCorridor = false;
+const unsigned long LONG_DEAD_MS = 1600;
+bool finishedFlag = false;
+bool first_turn = true;
+
+
+void setup()
+{
+  Serial.begin(9600);
+  servoLeft.attach(13);
+  servoRight.attach(12);
+  pinMode(FrontirLedPin, OUTPUT);
+  pinMode(LeftirLedPin, OUTPUT);
+  pinMode(RightirLedPin, OUTPUT);
+
+
+  pinMode(FrontirReceiverPin, INPUT_PULLUP);
+  pinMode(LeftirReceiverPin, INPUT_PULLUP);
+  pinMode(RightirReceiverPin, INPUT_PULLUP);
+
+
+  pinMode(FrontredLedPin, OUTPUT);
+  pinMode(LeftredLedPin, OUTPUT);
+  pinMode(RightredLedPin, OUTPUT);  
+}
+
+
+void loop()
+{
+  servoLeft.writeMicroseconds(1575);
+  servoRight.writeMicroseconds(1425);
+  digitalWrite(FrontredLedPin, LOW);
+  digitalWrite(RightredLedPin, LOW);
+  digitalWrite(LeftredLedPin, LOW);
+
+
+  int irValRight = irDistance(RightirLedPin, RightirReceiverPin);
+  int irValFront = irDistance(FrontirLedPin, FrontirReceiverPin);
+  int irValLeft = irDistance(LeftirLedPin, LeftirReceiverPin);
+
+
+  if (irValRight <= 4) {
+    digitalWrite(RightredLedPin, HIGH);
+  }
+  if (irValFront <= 4) {
+    digitalWrite(FrontredLedPin, HIGH);
+  }
+  if (irValLeft <= 4) {
+    digitalWrite(LeftredLedPin, HIGH);
+  }
+
+
+  if (irValLeft <= 4 && irValRight <= 4 && irValFront > 3) {
+    if (!inCorridor) { 
+      inCorridor = true;
+      corridorStartMs = millis(); 
+    }
+  } else if (irValLeft > 4 || irValRight > 4) {
+    inCorridor = false;
+  }
+
+
+  // --- COURSE ADJUSTMENTS (work before AND after first turn) ---
+  // Small steering corrections when slightly off-center
+  if (irValRight < 2 && irValLeft > 3 && irValFront > 2) {
+    // CLOSER ON RIGHT -> adjust left
+    servoLeft.writeMicroseconds(1450);
+    servoRight.writeMicroseconds(1450);
+    delay(10);
+    return;  // Skip rest of loop for this small correction
+  }
+  if (irValLeft < 2 && irValRight > 3 && irValFront > 2) {
+    // CLOSER ON LEFT -> adjust right
+    servoLeft.writeMicroseconds(1550);
+    servoRight.writeMicroseconds(1550);
+    delay(10);
+    return;  // Skip rest of loop for this small correction
+  }
+
+
+  // --- FIRST TURN ONLY: detect opening on either side ---
+  if (first_turn && irValFront >= 2) {
+    if (irValLeft > 4 && irValRight <= 4) {
+      // LEFT opening detected
+      delay(500);
+      servoLeft.writeMicroseconds(1480);
+      servoRight.writeMicroseconds(1300);
+      delay(1000);
+      first_turn = false;
+    } 
+    else if (irValRight > 4 && irValLeft <= 4) {
+      // RIGHT opening detected
+      delay(500);
+      servoLeft.writeMicroseconds(1700);
+      servoRight.writeMicroseconds(1520);
+      delay(900);
+      first_turn = false;
+    }
+  }
+
+
+  // --- T-junction detection (after first turn) ---
+  if (!first_turn && irValFront <= 2 && irValLeft > 4 && irValRight > 4) {  //left turn bias at T junction
+    servoLeft.writeMicroseconds(1480); 
+    servoRight.writeMicroseconds(1300);
+    delay(1000);
+  }
+
+
+  // --- Normal maze navigation (after first turn) ---
+  if (!first_turn) {
+    if (irValRight <= 4 && irValFront <= 2) {        
+      // CLOSE FRONT, RIGHT WALL -> turn left
+      servoLeft.writeMicroseconds(1480);
+      servoRight.writeMicroseconds(1300);
+      delay(1000);      
+    } 
+    else if (irValFront <= 2 && irValLeft <= 4) {
+      // CLOSE FRONT, LEFT WALL -> turn right
+      servoLeft.writeMicroseconds(1700);
+      servoRight.writeMicroseconds(1520);
+      delay(900);         
+    }
+    else if (irValLeft <= 4 && irValRight <= 4 && irValFront <= 3) {
+      // U-TURN detection
+      if (inCorridor && (millis() - corridorStartMs) >= LONG_DEAD_MS) {
+        finishedFlag = true;
+        servoLeft.writeMicroseconds(1500);
+        servoRight.writeMicroseconds(1500);
+        delay(200000);
+      }
+      else {
+        digitalWrite(FrontredLedPin, HIGH);
+        digitalWrite(RightredLedPin, HIGH);
+        digitalWrite(LeftredLedPin, HIGH);
+        servoLeft.writeMicroseconds(1700);
+        servoRight.writeMicroseconds(1700);
+        delay(1000);
+      }
+    }
+  }
+}
+
+
+int irDetect(int irLedPin, int irReceiverPin, long frequency)
+{
+  tone(irLedPin, frequency);
+  delay(1);
+  noTone(irLedPin);
+  int ir = digitalRead(irReceiverPin);
+  delay(1);
+  return ir;
+}
+
+
+int irDistance(int irLedPin, int irReceiverPin)
+{
+  int distance = 0;
+  for(long f = 38000; f <= 42000; f += 1000) {
+    distance += irDetect(irLedPin, irReceiverPin, f);
+  }
+  return distance;
+}
